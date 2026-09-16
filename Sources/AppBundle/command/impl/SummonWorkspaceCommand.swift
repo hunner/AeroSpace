@@ -16,13 +16,29 @@ struct SummonWorkspaceCommand: Command {
             }
         }
         let prevMonitor = workspace.isVisible ? workspace.workspaceMonitor : nil
+        // The workspace the focused monitor is about to give up. Captured before
+        // setActiveWorkspace, which is what displaces it.
+        let displacedWorkspace = monitor.activeWorkspace
         if monitor.setActiveWorkspace(workspace) {
             if let prevMonitor {
-                let stubWorkspace = getStubWorkspace(for: prevMonitor)
-                check(
-                    prevMonitor.setActiveWorkspace(stubWorkspace),
-                    "getStubWorkspace generated incompatible stub workspace (\(stubWorkspace)) for the monitor (\(prevMonitor)",
-                )
+                // The summoned workspace was visible on another monitor, so that
+                // monitor needs something to show. Hand it the workspace we just
+                // displaced: the two monitors swap, which is what Xmonad does and
+                // what the docs for this command already claim.
+                //
+                // Falling back to getStubWorkspace would leave that monitor on an
+                // arbitrary empty workspace and orphan the displaced one.
+                // setActiveWorkspace returns false when the swap is not allowed --
+                // workspace-to-monitor-force-assignment pins the displaced
+                // workspace to the focused monitor -- in which case there is no
+                // legal swap and a stub is the only option.
+                if !prevMonitor.setActiveWorkspace(displacedWorkspace) {
+                    let stubWorkspace = getStubWorkspace(for: prevMonitor)
+                    check(
+                        prevMonitor.setActiveWorkspace(stubWorkspace),
+                        "getStubWorkspace generated incompatible stub workspace (\(stubWorkspace)) for the monitor (\(prevMonitor)",
+                    )
+                }
             }
             return .from(bool: workspace.focusWorkspace())
         } else {
