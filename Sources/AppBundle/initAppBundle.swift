@@ -3,6 +3,7 @@ import Common
 import Foundation
 
 @MainActor public func initAppBundle() {
+    checkPrivateFocusApiCrashGuard()
     Task.startUnstructured {
         initTerminationHandler()
         unsafe _isCli = false
@@ -32,6 +33,24 @@ import Foundation
             smartLayoutAtStartup()
             _ = await config.afterStartupCommand.run(.defaultEnv, .emptyStdin)
         }
+    }
+}
+
+// Best-effort guard for the private SkyLight call in MacApp.nativeFocus.
+//
+// If the in-use flag survived a restart, the previous session most likely died
+// inside that call, so stop using it and let the public API take over. Clearing
+// the flag by hand re-enables it:
+//   defaults delete bobko.aerospace private-focus-api-disabled-after-crash
+//
+// Best-effort because UserDefaults flushes asynchronously, so a fast enough
+// crash escapes the flag, and a hard kill inside the brief in-use window
+// disables the path when nothing was actually wrong.
+// https://github.com/nikitabobko/AeroSpace/issues/101
+@MainActor private func checkPrivateFocusApiCrashGuard() {
+    if UserDefaults.standard.bool(forKey: privateFocusApiInUseKey) {
+        UserDefaults.standard.set(true, forKey: privateFocusApiDisabledKey)
+        UserDefaults.standard.set(false, forKey: privateFocusApiInUseKey)
     }
 }
 

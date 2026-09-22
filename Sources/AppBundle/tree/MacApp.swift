@@ -1,5 +1,10 @@
 import AppKit
 import Common
+import PrivateApi
+
+// Crash-guard keys for the private focus path. See checkPrivateFocusApiCrashGuard.
+let privateFocusApiInUseKey = "private-focus-api-in-use"
+let privateFocusApiDisabledKey = "private-focus-api-disabled-after-crash"
 
 // Potential alternative implementation
 // https://github.com/swiftlang/swift-evolution/blob/main/proposals/0392-custom-actor-executors.md
@@ -130,6 +135,28 @@ final class MacApp: AbstractApp {
     @MainActor func nativeFocus(_ windowId: UInt32) {
         if serverArgs.isReadOnly { return }
         MacApp.focusJob?.cancel()
+
+        // Address the window directly instead of activating the app and hoping it
+        // picks the right one. Activating an app makes macOS restore that app's own
+        // focused window, so with one app holding windows on several monitors the
+        // app's choice wins and focus lands where nobody asked (#101). No ordering
+        // of kAXMain, kAXFocused, kAXRaise and activation avoids it, because macOS
+        // settles the key window after every hook that can be observed.
+        //
+        // Gated on monitor count alone. The obvious extra condition, that "Displays
+        // have separate Spaces" be enabled, is wrong: this reproduces with that
+        // setting off, and the guide recommends turning it off.
+        if monitorInfos.count > 1, !UserDefaults.standard.bool(forKey: privateFocusApiDisabledKey) {
+            MacApp.focusJob = withWindowAsync(windowId, .cancellable) { [pid] window, job in
+                UserDefaults.standard.set(true, forKey: privateFocusApiInUseKey)
+                let ok = aeroMakeKeyWindow(pid, windowId)
+                UserDefaults.standard.set(false, forKey: privateFocusApiInUseKey)
+                if ok {
+                    AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+                }
+            }
+            return
+        }
         // Performance optimization. If possible avoid doing AX requests
         // (important for apps which are slow at responding even such basic AX requests. E.g. Godot)
         // Beware of the macOS bug: https://github.com/nikitabobko/AeroSpace/issues/101
